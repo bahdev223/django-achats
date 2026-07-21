@@ -1,0 +1,22 @@
+[project]
+name = "django-achats"
+version = "0.1.0"
+description = "Moteur d'achats professionnel pour Django - Écosystème ERP francophone"
+authors = [{name = "bahdev223"}]
+license = {text = "MIT"}
+readme = "README.md"
+homepage = "https://github.com/bahdev223/django-achats"
+repository = "https://github.com/bahdev223/django-achats"
+keywords = ["django", "achats", "purchases", "erp", "ohada", "francophone"]
+requires-python = ">=3.10"
+dependencies = [
+    "django>=4.0",
+    "djangorestframework>=3.15",
+]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.packages]
+include = "django_achats"
