@@ -24,6 +24,7 @@ from decimal import Decimal
 from django_achats.services import SupplierInvoiceService
 
 invoice = SupplierInvoiceService().register(
+    entreprise_id="entreprise-id-interne",
     invoice_number="FF-2026-001",
     supplier_id=12,
     supplier_name="Fournisseur A",
@@ -39,7 +40,7 @@ invoice = SupplierInvoiceService().register(
 )
 ```
 
-L'événement `supplier_invoice.received` est publié après validation de la transaction DB. Son payload contient les identifiants de la facture, le fournisseur, les montants et toutes les échéances. Les modules de trésorerie et de comptabilité consomment cet événement selon leurs propres règles. Les règlements effectifs ne sont pas stockés ici : ils restent la responsabilité de `django-comptes`.
+L'événement `supplier_invoice.received` est placé dans une outbox transactionnelle avec l'identifiant de l'entreprise. Le dispatcher `python manage.py dispatch_supplier_invoice_outbox` le transmet à `TREASURY_WEBHOOK_URL`, avec une signature HMAC-SHA256 utilisant `TREASURY_WEBHOOK_SECRET`. Les échecs sont reprogrammés avec un délai exponentiel. Les règlements effectifs ne sont pas stockés ici : ils restent la responsabilité de `django-comptes`.
 
 La somme des échéances doit être égale au montant TTC de la facture. Les paiements partiels sont enregistrés dans le module de trésorerie et ne modifient pas l'échéancier contractuel d'origine.
 
