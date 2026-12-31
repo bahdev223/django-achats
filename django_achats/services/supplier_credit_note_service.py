@@ -33,6 +33,8 @@ class SupplierCreditNoteService:
         invoice = SupplierInvoice.objects.select_for_update().get(pk=invoice_id)
         if invoice.status != SupplierInvoice.Status.RECEIVED:
             raise ValidationError("Un avoir ne peut être rattaché qu'à une facture fournisseur reçue.")
+        if issued_at < invoice.issued_at:
+            raise ValidationError("La date de l'avoir ne peut pas précéder la date de la facture d'origine.")
 
         normalized = []
         total_net = Decimal("0.00")
@@ -70,6 +72,7 @@ class SupplierCreditNoteService:
                 or deductible != invoice_line.tax_deductible
             ):
                 raise ValidationError(f"Ligne d'avoir {index} : l'imputation et le traitement TVA doivent reprendre ceux de la ligne source.")
+            invoice_line_id = invoice_line.pk
             previous = invoice_line.credit_note_lines.aggregate(
                 quantity=Sum("quantity"), net=Sum("net_amount"), tax=Sum("tax_amount")
             )
