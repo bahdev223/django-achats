@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from django_achats.models import IntegrationOutbox
+from django_achats.domain.events.supplier_invoice_events import SupplierInvoiceEvents
 
 
 class Command(BaseCommand):
@@ -30,7 +31,11 @@ class Command(BaseCommand):
             with transaction.atomic():
                 event = (
                     IntegrationOutbox.objects.select_for_update(skip_locked=True)
-                    .filter(delivered_at__isnull=True, available_at__lte=timezone.now())
+                    .filter(
+                        event_type=SupplierInvoiceEvents.RECEIVED,
+                        delivered_at__isnull=True,
+                        available_at__lte=timezone.now(),
+                    )
                     .order_by("created_at")
                     .first()
                 )
