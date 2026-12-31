@@ -217,6 +217,11 @@ class SupplierInvoiceService:
         ):
             return invoice
 
+        if invoice.credit_notes.exists():
+            raise ValidationError(
+                "Cette facture comporte déjà un ou plusieurs avoirs. "
+                "Utilisez une régularisation complémentaire au lieu d'une annulation totale."
+            )
         operation_date = cancelled_at or timezone.localdate()
         invoice.status = SupplierInvoice.Status.CANCELLATION_PENDING
         invoice.save(update_fields=["status", "updated_at"])
