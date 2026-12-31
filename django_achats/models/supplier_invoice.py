@@ -37,7 +37,7 @@ class SupplierInvoice(models.Model):
         ordering = ["-issued_at", "-id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["supplier_id", "invoice_number"],
+                fields=["entreprise_id", "supplier_id", "invoice_number"],
                 condition=Q(supplier_id__isnull=False),
                 name="achats_unique_supplier_invoice_number",
             ),
