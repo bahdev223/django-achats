@@ -11,7 +11,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from django_achats.models import IntegrationOutbox
+from django_achats.models import IntegrationOutbox, SupplierInvoice
 from django_achats.domain.events.supplier_invoice_events import SupplierInvoiceEvents
 
 
@@ -61,6 +61,12 @@ class Command(BaseCommand):
                     event.delivered_at = timezone.now()
                     event.last_error = ""
                     event.save(update_fields=["delivered_at", "last_error"])
+                    if event.event_type == SupplierInvoiceEvents.CANCELLED:
+                        invoice_id = (event.payload.get("data") or {}).get("invoice_id")
+                        SupplierInvoice.objects.filter(
+                            pk=invoice_id,
+                            status=SupplierInvoice.Status.CANCELLATION_PENDING,
+                        ).update(status=SupplierInvoice.Status.CANCELLED, updated_at=timezone.now())
                     sent += 1
                 except (HTTPError, URLError, TimeoutError, OSError, RuntimeError) as exc:
                     event.attempts += 1
