@@ -4,3 +4,4 @@ from .purchase_history import PurchaseHistory
 from .purchase_audit import PurchaseAuditLog
 from .purchase_version import PurchaseVersion
 from .supplier_invoice import SupplierInvoice, SupplierInvoiceDueDate
+from .integration_outbox import IntegrationOutbox
