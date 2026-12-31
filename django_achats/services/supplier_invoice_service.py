@@ -26,10 +26,13 @@ class SupplierInvoiceService:
     ) -> SupplierInvoice:
         if not str(entreprise_id or "").strip():
             raise ValidationError("L'entreprise propriétaire est obligatoire.")
-        total_amount = Decimal(str(total_amount))
-        subtotal = Decimal(str(subtotal))
-        tax_total = Decimal(str(tax_total))
-        discount_total = Decimal(str(discount_total))
+        try:
+            total_amount = Decimal(str(total_amount))
+            subtotal = Decimal(str(subtotal))
+            tax_total = Decimal(str(tax_total))
+            discount_total = Decimal(str(discount_total))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValidationError("Les totaux de la facture doivent être des montants décimaux valides.") from exc
         if total_amount <= 0:
             raise ValidationError("Le montant total de la facture doit être positif.")
         if not due_dates:
@@ -39,7 +42,10 @@ class SupplierInvoiceService:
 
         normalized_due_dates = []
         for index, item in enumerate(due_dates, start=1):
-            amount = Decimal(str(item["amount"]))
+            try:
+                amount = Decimal(str(item["amount"]))
+            except (InvalidOperation, TypeError, ValueError, KeyError) as exc:
+                raise ValidationError(f"Échéance {index} : montant invalide.") from exc
             if amount <= 0:
                 raise ValidationError("Chaque échéance doit avoir un montant positif.")
             normalized_due_dates.append({
@@ -61,6 +67,7 @@ class SupplierInvoiceService:
                 net = Decimal(str(item["net_amount"]))
                 tax_rate = Decimal(str(item.get("tax_rate", "0")))
                 tax = Decimal(str(item.get("tax_amount", "0")))
+                tax_deductible = bool(item.get("tax_deductible", True))
             except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
                 raise ValidationError(f"Ligne fournisseur {index} : données ou nature comptable invalides.") from exc
             if quantity <= 0 or min(unit_price, discount, net, tax_rate, tax) < 0:
@@ -82,6 +89,7 @@ class SupplierInvoiceService:
                 "tax_rate": tax_rate,
                 "tax_code": item.get("tax_code", ""),
                 "tax_amount": tax,
+                "tax_deductible": tax_deductible,
             })
 
         lines_net = sum((item["net_amount"] for item in normalized_lines), Decimal("0"))
@@ -94,6 +102,13 @@ class SupplierInvoiceService:
             raise ValidationError("Le total TTC doit être égal au total HT augmenté de la TVA.")
         if discount_total < 0:
             raise ValidationError("La remise globale ne peut pas être négative.")
+        line_discounts = sum((item["discount_amount"] for item in normalized_lines), Decimal("0"))
+        if line_discounts != discount_total:
+            raise ValidationError("La remise totale de l’en-tête doit correspondre à la somme des remises des lignes.")
+        for index, item in enumerate(normalized_lines, start=1):
+            expected_net = (item["quantity"] * item["unit_price"] - item["discount_amount"]).quantize(Decimal("0.01"))
+            if expected_net != item["net_amount"]:
+                raise ValidationError(f"Ligne fournisseur {index} : le montant HT net ne correspond pas à quantité × prix − remise.")
 
         invoice = SupplierInvoice.objects.create(
             entreprise_id=str(entreprise_id),
@@ -147,6 +162,7 @@ class SupplierInvoiceService:
                     "tax_rate": str(line["tax_rate"]),
                     "tax_code": line["tax_code"],
                     "tax_amount": str(line["tax_amount"]),
+                    "tax_deductible": line["tax_deductible"],
                 }
                 for line in normalized_lines
             ],
