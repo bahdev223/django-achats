@@ -2,17 +2,16 @@ from decimal import Decimal
 from django.db import transaction
 from django.core.exceptions import ValidationError
 
-from django_achats.models import SupplierInvoice, SupplierInvoiceDueDate
+from django_achats.models import (
+    IntegrationOutbox, SupplierInvoice, SupplierInvoiceDueDate,
+)
 from django_achats.domain.events.supplier_invoice_events import (
     SupplierInvoiceEvent, SupplierInvoiceEvents,
 )
 
 
 class SupplierInvoiceService:
-    """
-    Enregistre une facture fournisseur réelle et son échéancier contractuel.
-    Les paiements effectifs restent gérés par django-comptes.
-    """
+    """Enregistre une facture fournisseur et publie son événement via outbox."""
 
     @transaction.atomic
     def register(
@@ -24,7 +23,9 @@ class SupplierInvoiceService:
         currency: str = "XOF", notes: str = "", source_reference: str = "",
         performed_by_id: int | None = None,
     ) -> SupplierInvoice:
-        total_amount = Decimal(total_amount)
+        if not str(entreprise_id or "").strip():
+            raise ValidationError("L'entreprise propriétaire est obligatoire.")
+        total_amount = Decimal(str(total_amount))
         if total_amount <= 0:
             raise ValidationError("Le montant total de la facture doit être positif.")
         if not due_dates:
@@ -32,7 +33,7 @@ class SupplierInvoiceService:
 
         normalized = []
         for index, item in enumerate(due_dates, start=1):
-            amount = Decimal(item["amount"])
+            amount = Decimal(str(item["amount"]))
             if amount <= 0:
                 raise ValidationError("Chaque échéance doit avoir un montant positif.")
             normalized.append({
@@ -63,44 +64,43 @@ class SupplierInvoiceService:
         SupplierInvoiceDueDate.objects.bulk_create([
             SupplierInvoiceDueDate(invoice=invoice, **item) for item in normalized
         ])
-
         payload = {
-                "entreprise_id": invoice.entreprise_id,
-                "invoice_id": invoice.pk,
-                "invoice_number": invoice.invoice_number,
-                "supplier_id": invoice.supplier_id,
-                "supplier_name": invoice.supplier_name,
-                "purchase_id": invoice.purchase_id,
-                "issued_at": invoice.issued_at.isoformat(),
-                "received_at": invoice.received_at.isoformat(),
-                "subtotal": str(invoice.subtotal),
-                "tax_total": str(invoice.tax_total),
-                "discount_total": str(invoice.discount_total),
-                "total_amount": str(invoice.total_amount),
-                "currency": invoice.currency,
-                "due_dates": [
-                    {
-                        "sequence": due.sequence,
-                        "due_date": due.due_date.isoformat(),
-                        "amount": str(due.amount),
-                        "label": due.label,
-                    }
-                    for due in invoice.due_dates.all()
-                ],
-            }
-            envelope = {
-                "event_id": str(invoice.pk),
-                "event_type": SupplierInvoiceEvents.RECEIVED,
-                "entreprise_id": invoice.entreprise_id,
-                "data": payload,
-            }
-            from django_achats.models import IntegrationOutbox
-            IntegrationOutbox.objects.create(
-                event_type=SupplierInvoiceEvents.RECEIVED,
-                payload=envelope,
-            )
+            "invoice_id": invoice.pk,
+            "invoice_number": invoice.invoice_number,
+            "supplier_id": invoice.supplier_id,
+            "supplier_name": invoice.supplier_name,
+            "purchase_id": invoice.purchase_id,
+            "issued_at": invoice.issued_at.isoformat(),
+            "received_at": invoice.received_at.isoformat(),
+            "subtotal": str(invoice.subtotal),
+            "tax_total": str(invoice.tax_total),
+            "discount_total": str(invoice.discount_total),
+            "total_amount": str(invoice.total_amount),
+            "currency": invoice.currency,
+            "due_dates": [
+                {
+                    "sequence": due.sequence,
+                    "due_date": due.due_date.isoformat(),
+                    "amount": str(due.amount),
+                    "label": due.label,
+                }
+                for due in invoice.due_dates.all()
+            ],
+        }
+        envelope = {
+            "event_id": str(invoice.pk),
+            "event_type": SupplierInvoiceEvents.RECEIVED,
+            "entreprise_id": invoice.entreprise_id,
+            "data": payload,
+        }
+        IntegrationOutbox.objects.create(
+            event_type=SupplierInvoiceEvents.RECEIVED,
+            payload=envelope,
+        )
+
+        def publish_local_signal():
             from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
-            transaction.on_commit(lambda: supplier_invoice_event.send(
+            supplier_invoice_event.send(
                 sender=self.__class__,
                 event=SupplierInvoiceEvent(
                     name=SupplierInvoiceEvents.RECEIVED,
@@ -108,7 +108,7 @@ class SupplierInvoiceService:
                     data=payload,
                     performed_by_id=performed_by_id,
                 ),
-            ))
+            )
 
-        publish()
+        transaction.on_commit(publish_local_signal)
         return invoice
