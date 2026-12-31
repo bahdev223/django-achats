@@ -3,7 +3,7 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 
 from django_achats.models import (
-    IntegrationOutbox, SupplierInvoice, SupplierInvoiceDueDate,
+    IntegrationOutbox, SupplierInvoice, SupplierInvoiceLine, SupplierInvoiceDueDate,
 )
 from django_achats.domain.events.supplier_invoice_events import (
     SupplierInvoiceEvent, SupplierInvoiceEvents,
@@ -17,33 +17,83 @@ class SupplierInvoiceService:
     def register(
         self, *, entreprise_id: str, invoice_number: str, supplier_name: str,
         issued_at, received_at, total_amount: Decimal,
-        due_dates: list[dict], supplier_id: int | None = None,
-        purchase_id: int | None = None, subtotal: Decimal = Decimal("0"),
-        tax_total: Decimal = Decimal("0"), discount_total: Decimal = Decimal("0"),
-        currency: str = "XOF", notes: str = "", source_reference: str = "",
+        due_dates: list[dict], lines: list[dict],
+        supplier_id: int | None = None, purchase_id: int | None = None,
+        subtotal: Decimal = Decimal("0"), tax_total: Decimal = Decimal("0"),
+        discount_total: Decimal = Decimal("0"), currency: str = "XOF",
+        notes: str = "", source_reference: str = "",
         performed_by_id: int | None = None,
     ) -> SupplierInvoice:
         if not str(entreprise_id or "").strip():
             raise ValidationError("L'entreprise propriétaire est obligatoire.")
         total_amount = Decimal(str(total_amount))
+        subtotal = Decimal(str(subtotal))
+        tax_total = Decimal(str(tax_total))
+        discount_total = Decimal(str(discount_total))
         if total_amount <= 0:
             raise ValidationError("Le montant total de la facture doit être positif.")
         if not due_dates:
             raise ValidationError("Une facture fournisseur doit comporter au moins une échéance.")
+        if not lines:
+            raise ValidationError("La facture fournisseur doit comporter au moins une ligne détaillée.")
 
-        normalized = []
+        normalized_due_dates = []
         for index, item in enumerate(due_dates, start=1):
             amount = Decimal(str(item["amount"]))
             if amount <= 0:
                 raise ValidationError("Chaque échéance doit avoir un montant positif.")
-            normalized.append({
+            normalized_due_dates.append({
                 "sequence": item.get("sequence", index),
                 "due_date": item["due_date"],
                 "amount": amount,
                 "label": item.get("label", ""),
             })
-        if sum((item["amount"] for item in normalized), Decimal("0")) != total_amount:
+        if sum((item["amount"] for item in normalized_due_dates), Decimal("0")) != total_amount:
             raise ValidationError("La somme des échéances doit être égale au total TTC de la facture.")
+
+        normalized_lines = []
+        for index, item in enumerate(lines, start=1):
+            try:
+                nature = SupplierInvoiceLine.AccountingNature(item["accounting_nature"])
+                quantity = Decimal(str(item.get("quantity", "1")))
+                unit_price = Decimal(str(item["unit_price"]))
+                discount = Decimal(str(item.get("discount_amount", "0")))
+                net = Decimal(str(item["net_amount"]))
+                tax_rate = Decimal(str(item.get("tax_rate", "0")))
+                tax = Decimal(str(item.get("tax_amount", "0")))
+            except (KeyError, ValueError, TypeError) as exc:
+                raise ValidationError(f"Ligne fournisseur {index} : données ou nature comptable invalides.") from exc
+            if quantity <= 0 or min(unit_price, discount, net, tax_rate, tax) < 0:
+                raise ValidationError(f"Ligne fournisseur {index} : quantité ou montant invalide.")
+            if not str(item.get("designation", "")).strip():
+                raise ValidationError(f"Ligne fournisseur {index} : la désignation est obligatoire.")
+            normalized_lines.append({
+                "sequence": item.get("sequence", index),
+                "designation": str(item["designation"]).strip(),
+                "product_id": item.get("product_id"),
+                "product_reference": item.get("product_reference", ""),
+                "accounting_nature": nature,
+                "accounting_key": item.get("accounting_key", ""),
+                "quantity": quantity,
+                "unit": item.get("unit", ""),
+                "unit_price": unit_price,
+                "discount_amount": discount,
+                "net_amount": net,
+                "tax_rate": tax_rate,
+                "tax_code": item.get("tax_code", ""),
+                "tax_amount": tax,
+            })
+
+        lines_net = sum((item["net_amount"] for item in normalized_lines), Decimal("0"))
+        lines_tax = sum((item["tax_amount"] for item in normalized_lines), Decimal("0"))
+        if lines_net != subtotal or lines_tax != tax_total:
+            raise ValidationError(
+                "Les totaux HT/TVA de l'en-tête doivent correspondre à la somme des lignes."
+            )
+        if subtotal + tax_total != total_amount:
+            raise ValidationError("Le total TTC doit être égal au total HT augmenté de la TVA.")
+        if discount_total < 0:
+            raise ValidationError("La remise globale ne peut pas être négative.")
 
         invoice = SupplierInvoice.objects.create(
             entreprise_id=str(entreprise_id),
@@ -61,9 +111,13 @@ class SupplierInvoiceService:
             notes=notes,
             source_reference=source_reference,
         )
-        SupplierInvoiceDueDate.objects.bulk_create([
-            SupplierInvoiceDueDate(invoice=invoice, **item) for item in normalized
+        SupplierInvoiceLine.objects.bulk_create([
+            SupplierInvoiceLine(invoice=invoice, **item) for item in normalized_lines
         ])
+        SupplierInvoiceDueDate.objects.bulk_create([
+            SupplierInvoiceDueDate(invoice=invoice, **item) for item in normalized_due_dates
+        ])
+
         payload = {
             "invoice_id": invoice.pk,
             "invoice_number": invoice.invoice_number,
@@ -77,14 +131,33 @@ class SupplierInvoiceService:
             "discount_total": str(invoice.discount_total),
             "total_amount": str(invoice.total_amount),
             "currency": invoice.currency,
+            "lines": [
+                {
+                    "sequence": line["sequence"],
+                    "designation": line["designation"],
+                    "product_id": line["product_id"],
+                    "product_reference": line["product_reference"],
+                    "accounting_nature": line["accounting_nature"].value,
+                    "accounting_key": line["accounting_key"],
+                    "quantity": str(line["quantity"]),
+                    "unit": line["unit"],
+                    "unit_price": str(line["unit_price"]),
+                    "discount_amount": str(line["discount_amount"]),
+                    "net_amount": str(line["net_amount"]),
+                    "tax_rate": str(line["tax_rate"]),
+                    "tax_code": line["tax_code"],
+                    "tax_amount": str(line["tax_amount"]),
+                }
+                for line in normalized_lines
+            ],
             "due_dates": [
                 {
-                    "sequence": due.sequence,
-                    "due_date": due.due_date.isoformat(),
-                    "amount": str(due.amount),
-                    "label": due.label,
+                    "sequence": due["sequence"],
+                    "due_date": due["due_date"].isoformat() if hasattr(due["due_date"], "isoformat") else str(due["due_date"]),
+                    "amount": str(due["amount"]),
+                    "label": due["label"],
                 }
-                for due in invoice.due_dates.all()
+                for due in normalized_due_dates
             ],
         }
         envelope = {
