@@ -47,6 +47,63 @@ class SupplierInvoice(models.Model):
         return f"{self.invoice_number} — {self.supplier_name}"
 
 
+class SupplierInvoiceLine(models.Model):
+    class AccountingNature(models.TextChoices):
+        STOCK = "stock", _("Achat destiné au stock")
+        CHARGE = "charge", _("Charge")
+        IMMOBILISATION = "immobilisation", _("Immobilisation")
+
+    invoice = models.ForeignKey(
+        SupplierInvoice, on_delete=models.CASCADE, related_name="lines",
+    )
+    sequence = models.PositiveSmallIntegerField(default=1)
+    designation = models.CharField(max_length=255)
+    product_id = models.IntegerField(null=True, blank=True, db_index=True)
+    product_reference = models.CharField(max_length=100, blank=True)
+    accounting_nature = models.CharField(
+        max_length=20, choices=AccountingNature.choices,
+    )
+    accounting_key = models.CharField(
+        max_length=100, blank=True,
+        help_text="Clé métier facultative résolue par le mapping comptable de l'entreprise.",
+    )
+    quantity = models.DecimalField(max_digits=18, decimal_places=3, default=Decimal("1"))
+    unit = models.CharField(max_length=30, blank=True)
+    unit_price = models.DecimalField(max_digits=18, decimal_places=2)
+    discount_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
+    net_amount = models.DecimalField(max_digits=18, decimal_places=2)
+    tax_rate = models.DecimalField(max_digits=7, decimal_places=3, default=Decimal("0"))
+    tax_code = models.CharField(max_length=40, blank=True)
+    tax_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
+
+    class Meta:
+        verbose_name = "Ligne de facture fournisseur"
+        verbose_name_plural = "Lignes de facture fournisseur"
+        ordering = ["sequence", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice", "sequence"],
+                name="achats_unique_supplier_invoice_line_sequence",
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0),
+                name="achats_supplier_invoice_line_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(unit_price__gte=0) & Q(discount_amount__gte=0)
+                & Q(net_amount__gte=0) & Q(tax_amount__gte=0) & Q(tax_rate__gte=0),
+                name="achats_supplier_invoice_line_amounts_nonnegative",
+            ),
+        ]
+
+    @property
+    def gross_amount(self):
+        return self.net_amount + self.tax_amount
+
+    def __str__(self):
+        return f"{self.invoice.invoice_number} — {self.designation}"
+
+
 class SupplierInvoiceDueDate(models.Model):
     invoice = models.ForeignKey(
         SupplierInvoice, on_delete=models.CASCADE, related_name="due_dates",
