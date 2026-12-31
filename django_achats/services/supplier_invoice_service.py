@@ -211,11 +211,14 @@ class SupplierInvoiceService:
         if not str(reason or "").strip():
             raise ValidationError("Le motif d'annulation est obligatoire.")
         invoice = SupplierInvoice.objects.select_for_update().get(pk=invoice_id)
-        if invoice.status == SupplierInvoice.Status.CANCELLED:
+        if invoice.status in (
+            SupplierInvoice.Status.CANCELLED,
+            SupplierInvoice.Status.CANCELLATION_PENDING,
+        ):
             return invoice
 
         operation_date = cancelled_at or timezone.localdate()
-        invoice.status = SupplierInvoice.Status.CANCELLED
+        invoice.status = SupplierInvoice.Status.CANCELLATION_PENDING
         invoice.save(update_fields=["status", "updated_at"])
         payload = {
             "invoice_id": invoice.pk,
