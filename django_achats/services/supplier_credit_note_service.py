@@ -74,13 +74,10 @@ class SupplierCreditNoteService:
             previous_quantity = previous["quantity"] or Decimal("0")
             previous_net = previous["net"] or Decimal("0")
             previous_tax = previous["tax"] or Decimal("0")
-            current = next(
-                (row for row in normalized if row["invoice_line_id"] == invoice_line_id),
-                None,
-            )
-            current_quantity = current["quantity"] if current else Decimal("0")
-            current_net = current["net_amount"] if current else Decimal("0")
-            current_tax = current["tax_amount"] if current else Decimal("0")
+            current_rows = [row for row in normalized if row["invoice_line_id"] == invoice_line_id]
+            current_quantity = sum((row["quantity"] for row in current_rows), Decimal("0"))
+            current_net = sum((row["net_amount"] for row in current_rows), Decimal("0"))
+            current_tax = sum((row["tax_amount"] for row in current_rows), Decimal("0"))
             if (
                 previous_quantity + current_quantity + quantity > invoice_line.quantity
                 or previous_net + current_net + net > invoice_line.net_amount
@@ -179,4 +176,24 @@ class SupplierCreditNoteService:
                 performed_by_id=performed_by_id,
             ),
         )
+        return credit_note
+
+    @staticmethod
+    @transaction.atomic
+    def retry_delivery(*, credit_note_id: int) -> SupplierCreditNote:
+        """Remet en file un avoir dont la livraison a été rejetée définitivement."""
+        credit_note = SupplierCreditNote.objects.select_for_update().get(pk=credit_note_id)
+        event = IntegrationOutbox.objects.select_for_update().filter(
+            event_type=SupplierInvoiceEvents.CREDIT_NOTE_RECEIVED,
+            payload__event_id=str(credit_note.pk),
+        ).first()
+        if event is None:
+            raise ValidationError("Événement d'intégration de l'avoir introuvable.")
+        if event.delivered_at is not None:
+            return credit_note
+        event.attempts = 0
+        event.available_at = timezone.now()
+        event.failed_at = None
+        event.last_error = ""
+        event.save(update_fields=["attempts", "available_at", "failed_at", "last_error"])
         return credit_note
