@@ -237,11 +237,24 @@ class SupplierInvoiceService:
             "entreprise_id": invoice.entreprise_id,
             "data": payload,
         }
-        IntegrationOutbox.objects.get_or_create(
+        event, created = IntegrationOutbox.objects.get_or_create(
             event_type=SupplierInvoiceEvents.CANCELLED,
             payload__event_id=envelope["event_id"],
             defaults={"payload": envelope},
         )
+        if not created and event.failed_at is not None:
+            # A user may retry after correcting the blocking business condition
+            # (for example, after the supplier payment has been reversed).
+            event.payload = envelope
+            event.attempts = 0
+            event.available_at = timezone.now()
+            event.failed_at = None
+            event.delivered_at = None
+            event.last_error = ""
+            event.save(update_fields=[
+                "payload", "attempts", "available_at", "failed_at",
+                "delivered_at", "last_error",
+            ])
 
         def publish_local_signal():
             from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
