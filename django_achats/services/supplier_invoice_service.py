@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.core.exceptions import ValidationError
 
@@ -61,7 +61,7 @@ class SupplierInvoiceService:
                 net = Decimal(str(item["net_amount"]))
                 tax_rate = Decimal(str(item.get("tax_rate", "0")))
                 tax = Decimal(str(item.get("tax_amount", "0")))
-            except (KeyError, ValueError, TypeError) as exc:
+            except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
                 raise ValidationError(f"Ligne fournisseur {index} : données ou nature comptable invalides.") from exc
             if quantity <= 0 or min(unit_price, discount, net, tax_rate, tax) < 0:
                 raise ValidationError(f"Ligne fournisseur {index} : quantité ou montant invalide.")
