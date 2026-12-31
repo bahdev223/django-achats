@@ -10,6 +10,7 @@ class SupplierInvoice(models.Model):
         DISPUTED = "disputed", _("En litige")
         CANCELLED = "cancelled", _("Annulée")
 
+    entreprise_id = models.CharField(max_length=64, db_index=True, verbose_name="Entreprise propriétaire")
     invoice_number = models.CharField(max_length=100, verbose_name="Numéro de facture fournisseur")
     supplier_id = models.IntegerField(null=True, blank=True, db_index=True, verbose_name="Fournisseur ID")
     supplier_name = models.CharField(max_length=255, verbose_name="Fournisseur")
