@@ -70,6 +70,8 @@ class SupplierInvoiceService:
                 tax_deductible = bool(item.get("tax_deductible", True))
             except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
                 raise ValidationError(f"Ligne fournisseur {index} : données ou nature comptable invalides.") from exc
+            if not isinstance(item.get("tax_deductible", True), bool):
+                raise ValidationError(f"Ligne fournisseur {index} : tax_deductible doit être un booléen.")
             if quantity <= 0 or min(unit_price, discount, net, tax_rate, tax) < 0:
                 raise ValidationError(f"Ligne fournisseur {index} : quantité ou montant invalide.")
             if not str(item.get("designation", "")).strip():
@@ -106,7 +108,7 @@ class SupplierInvoiceService:
         if line_discounts != discount_total:
             raise ValidationError("La remise totale de l’en-tête doit correspondre à la somme des remises des lignes.")
         for index, item in enumerate(normalized_lines, start=1):
-            expected_net = (item["quantity"] * item["unit_price"] - item["discount_amount"]).quantize(Decimal("0.01"))
+            expected_net = (item["quantity"] * item["unit_price"] - item["discount_amount"]).quantize(Decimal("0.01"), rounding="ROUND_HALF_UP")
             if expected_net != item["net_amount"]:
                 raise ValidationError(f"Ligne fournisseur {index} : le montant HT net ne correspond pas à quantité × prix − remise.")
 
