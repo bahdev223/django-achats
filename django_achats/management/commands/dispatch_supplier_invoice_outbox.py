@@ -32,7 +32,7 @@ class Command(BaseCommand):
                 event = (
                     IntegrationOutbox.objects.select_for_update(skip_locked=True)
                     .filter(
-                        event_type__in=[SupplierInvoiceEvents.RECEIVED, SupplierInvoiceEvents.CANCELLED],
+                        event_type__in=[SupplierInvoiceEvents.RECEIVED, SupplierInvoiceEvents.CANCELLED, SupplierInvoiceEvents.CREDIT_NOTE_RECEIVED],
                         delivered_at__isnull=True,
                         failed_at__isnull=True,
                         available_at__lte=timezone.now(),
