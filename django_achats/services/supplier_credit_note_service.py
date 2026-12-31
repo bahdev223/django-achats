@@ -8,7 +8,7 @@ from django_achats.domain.events.supplier_invoice_events import (
     SupplierCreditNoteEvent, SupplierInvoiceEvents,
 )
 from django_achats.models import (
-    IntegrationOutbox, SupplierCreditNote, SupplierCreditNoteLine, SupplierInvoice,
+    IntegrationOutbox, SupplierCreditNote, SupplierCreditNoteLine, SupplierInvoice, SupplierInvoiceLine,
 )
 from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
 
@@ -45,9 +45,7 @@ class SupplierCreditNoteService:
             except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
                 raise ValidationError(f"Ligne d'avoir {index} : montant ou quantité invalide.") from exc
             nature = str(item.get("accounting_nature") or "").strip().lower()
-            if nature not in {choice for choice, _ in __import__(
-                "django_achats.models.supplier_invoice", fromlist=["SupplierInvoiceLine"]
-            ).SupplierInvoiceLine.AccountingNature.choices}:
+            if nature not in {choice for choice, _ in SupplierInvoiceLine.AccountingNature.choices}:
                 raise ValidationError(f"Ligne d'avoir {index} : nature comptable invalide.")
             if quantity <= 0 or min(net, tax, tax_rate) < 0:
                 raise ValidationError(f"Ligne d'avoir {index} : quantité ou montant invalide.")
