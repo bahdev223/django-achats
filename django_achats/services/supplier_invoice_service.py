@@ -1,6 +1,7 @@
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from django_achats.models import (
     IntegrationOutbox, SupplierInvoice, SupplierInvoiceLine, SupplierInvoiceDueDate,
@@ -201,5 +202,54 @@ class SupplierInvoiceService:
                 ),
             )
 
+        transaction.on_commit(publish_local_signal)
+        return invoice
+
+    @transaction.atomic
+    def cancel(self, *, invoice_id: int, reason: str, cancelled_at=None, performed_by_id=None) -> SupplierInvoice:
+        """Annule une facture et publie l'événement de compensation inter-applications."""
+        if not str(reason or "").strip():
+            raise ValidationError("Le motif d'annulation est obligatoire.")
+        invoice = SupplierInvoice.objects.select_for_update().get(pk=invoice_id)
+        if invoice.status == SupplierInvoice.Status.CANCELLED:
+            return invoice
+
+        operation_date = cancelled_at or timezone.localdate()
+        invoice.status = SupplierInvoice.Status.CANCELLED
+        invoice.save(update_fields=["status", "updated_at"])
+        payload = {
+            "invoice_id": invoice.pk,
+            "invoice_number": invoice.invoice_number,
+            "supplier_id": invoice.supplier_id,
+            "supplier_name": invoice.supplier_name,
+            "issued_at": invoice.issued_at.isoformat(),
+            "cancelled_at": operation_date.isoformat(),
+            "reason": str(reason).strip(),
+            "currency": invoice.currency,
+            "total_amount": str(invoice.total_amount),
+        }
+        envelope = {
+            "event_id": "cancel-{}".format(invoice.pk),
+            "event_type": SupplierInvoiceEvents.CANCELLED,
+            "entreprise_id": invoice.entreprise_id,
+            "data": payload,
+        }
+        IntegrationOutbox.objects.get_or_create(
+            event_type=SupplierInvoiceEvents.CANCELLED,
+            payload__event_id=envelope["event_id"],
+            defaults={"payload": envelope},
+        )
+
+        def publish_local_signal():
+            from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
+            supplier_invoice_event.send(
+                sender=self.__class__,
+                event=SupplierInvoiceEvent(
+                    name=SupplierInvoiceEvents.CANCELLED,
+                    invoice_id=invoice.pk,
+                    data=payload,
+                    performed_by_id=performed_by_id,
+                ),
+            )
         transaction.on_commit(publish_local_signal)
         return invoice
