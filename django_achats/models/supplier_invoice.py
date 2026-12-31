@@ -75,6 +75,7 @@ class SupplierInvoiceLine(models.Model):
     tax_rate = models.DecimalField(max_digits=7, decimal_places=3, default=Decimal("0"))
     tax_code = models.CharField(max_length=40, blank=True)
     tax_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
+    tax_deductible = models.BooleanField(default=True, help_text="Indique si la TVA de cette ligne est fiscalement déductible.")
 
     class Meta:
         verbose_name = "Ligne de facture fournisseur"
