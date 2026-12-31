@@ -16,7 +16,7 @@ class SupplierInvoiceService:
 
     @transaction.atomic
     def register(
-        self, *, invoice_number: str, supplier_name: str,
+        self, *, entreprise_id: str, invoice_number: str, supplier_name: str,
         issued_at, received_at, total_amount: Decimal,
         due_dates: list[dict], supplier_id: int | None = None,
         purchase_id: int | None = None, subtotal: Decimal = Decimal("0"),
@@ -45,6 +45,7 @@ class SupplierInvoiceService:
             raise ValidationError("La somme des échéances doit être égale au total TTC de la facture.")
 
         invoice = SupplierInvoice.objects.create(
+            entreprise_id=str(entreprise_id),
             invoice_number=invoice_number,
             supplier_id=supplier_id,
             supplier_name=supplier_name,
@@ -63,9 +64,8 @@ class SupplierInvoiceService:
             SupplierInvoiceDueDate(invoice=invoice, **item) for item in normalized
         ])
 
-        def publish():
-            from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
-            payload = {
+        payload = {
+                "entreprise_id": invoice.entreprise_id,
                 "invoice_id": invoice.pk,
                 "invoice_number": invoice.invoice_number,
                 "supplier_id": invoice.supplier_id,
@@ -88,7 +88,19 @@ class SupplierInvoiceService:
                     for due in invoice.due_dates.all()
                 ],
             }
-            supplier_invoice_event.send(
+            envelope = {
+                "event_id": str(invoice.pk),
+                "event_type": SupplierInvoiceEvents.RECEIVED,
+                "entreprise_id": invoice.entreprise_id,
+                "data": payload,
+            }
+            from django_achats.models import IntegrationOutbox
+            IntegrationOutbox.objects.create(
+                event_type=SupplierInvoiceEvents.RECEIVED,
+                payload=envelope,
+            )
+            from django_achats.signals.supplier_invoice_signals import supplier_invoice_event
+            transaction.on_commit(lambda: supplier_invoice_event.send(
                 sender=self.__class__,
                 event=SupplierInvoiceEvent(
                     name=SupplierInvoiceEvents.RECEIVED,
@@ -96,7 +108,7 @@ class SupplierInvoiceService:
                     data=payload,
                     performed_by_id=performed_by_id,
                 ),
-            )
+            ))
 
-        transaction.on_commit(publish)
+        publish()
         return invoice
