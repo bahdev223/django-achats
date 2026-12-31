@@ -56,12 +56,37 @@ class SupplierCreditNoteService:
             if not isinstance(deductible, bool):
                 raise ValidationError(f"Ligne d'avoir {index} : tax_deductible doit être un booléen.")
             invoice_line_id = item.get("invoice_line_id")
-            if invoice_line_id:
-                invoice_line = invoice.lines.filter(pk=invoice_line_id).first()
-                if invoice_line is None:
-                    raise ValidationError(f"Ligne d'avoir {index} : la ligne source n'appartient pas à la facture.")
-                if nature != invoice_line.accounting_nature or str(item.get("accounting_key", "")) != invoice_line.accounting_key:
-                    raise ValidationError(f"Ligne d'avoir {index} : l'imputation doit reprendre celle de la ligne source.")
+            if not invoice_line_id:
+                raise ValidationError(f"Ligne d'avoir {index} : la ligne de facture d'origine est obligatoire.")
+            invoice_line = invoice.lines.filter(pk=invoice_line_id).first()
+            if invoice_line is None:
+                raise ValidationError(f"Ligne d'avoir {index} : la ligne source n'appartient pas à la facture.")
+            if (
+                nature != invoice_line.accounting_nature
+                or str(item.get("accounting_key", "")) != invoice_line.accounting_key
+                or str(item.get("tax_code") or "") != invoice_line.tax_code
+                or deductible != invoice_line.tax_deductible
+            ):
+                raise ValidationError(f"Ligne d'avoir {index} : l'imputation et le traitement TVA doivent reprendre ceux de la ligne source.")
+            previous = invoice_line.credit_note_lines.aggregate(
+                quantity=Sum("quantity"), net=Sum("net_amount"), tax=Sum("tax_amount")
+            )
+            previous_quantity = previous["quantity"] or Decimal("0")
+            previous_net = previous["net"] or Decimal("0")
+            previous_tax = previous["tax"] or Decimal("0")
+            current = next(
+                (row for row in normalized if row["invoice_line_id"] == invoice_line_id),
+                None,
+            )
+            current_quantity = current["quantity"] if current else Decimal("0")
+            current_net = current["net_amount"] if current else Decimal("0")
+            current_tax = current["tax_amount"] if current else Decimal("0")
+            if (
+                previous_quantity + current_quantity + quantity > invoice_line.quantity
+                or previous_net + current_net + net > invoice_line.net_amount
+                or previous_tax + current_tax + tax > invoice_line.tax_amount
+            ):
+                raise ValidationError(f"Ligne d'avoir {index} : le cumul des avoirs dépasse la ligne de facture d'origine.")
             normalized.append({
                 "invoice_line_id": invoice_line_id,
                 "sequence": item.get("sequence", index),
