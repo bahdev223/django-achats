@@ -8,6 +8,7 @@ class SupplierInvoice(models.Model):
     class Status(models.TextChoices):
         RECEIVED = "received", _("Reçue")
         DISPUTED = "disputed", _("En litige")
+        CANCELLATION_PENDING = "cancellation_pending", _("Annulation en attente")
         CANCELLED = "cancelled", _("Annulée")
 
     entreprise_id = models.CharField(max_length=64, db_index=True, verbose_name="Entreprise propriétaire")
