@@ -66,6 +66,7 @@ class SupplierCreditNoteService:
                 nature != invoice_line.accounting_nature
                 or str(item.get("accounting_key", "")) != invoice_line.accounting_key
                 or str(item.get("tax_code") or "") != invoice_line.tax_code
+                or tax_rate != invoice_line.tax_rate
                 or deductible != invoice_line.tax_deductible
             ):
                 raise ValidationError(f"Ligne d'avoir {index} : l'imputation et le traitement TVA doivent reprendre ceux de la ligne source.")
